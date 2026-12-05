@@ -2,20 +2,22 @@
 <html><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
-  body{margin:0;height:100vh;font:13px system-ui,sans-serif;background:#222639;color:#eee;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;user-select:none;touch-action:none;outline:none}
-  #stick{position:relative;width:130px;height:130px;border-radius:50%;background:#ffffff14;border:2px solid #ffffff40}
-  #knob{position:absolute;left:41px;top:41px;width:48px;height:48px;border-radius:50%;background:#9fb4ff;box-shadow:0 2px 8px #0008}
-  #status{opacity:.8;text-align:center;padding:0 8px}
-  label{display:flex;gap:6px;align-items:center}
-  select,button{background:#3a4066;color:#fff;border:0;border-radius:6px;padding:4px 8px}
-  .row{display:flex;gap:8px;align-items:center}
+  html,body{margin:0;height:100%;background:transparent;overflow:hidden}
+  body{display:flex;align-items:center;justify-content:center;user-select:none;touch-action:none;outline:none}
+  #stick{position:relative;width:136px;height:136px;border-radius:50%;
+    background:radial-gradient(circle,#ffffff2e 40%,#8fd0ff3d);border:3px solid #128cffcc;
+    box-shadow:0 0 0 3px #ffffff55,0 4px 14px #0a2a5a55;backdrop-filter:blur(2px)}
+  #stick::before{content:"";position:absolute;inset:12px;border-radius:50%;border:2px dashed #5cc2ffaa}
+  #knob{position:absolute;left:41px;top:41px;width:50px;height:50px;border-radius:50%;
+    background:radial-gradient(circle at 35% 30%,#ffffffee,#5cc2ffcc 50%,#128cffcc);border:3px solid #fff;
+    box-shadow:0 3px 8px #128cff88,0 0 14px #5cc2ffaa}
+  #close{all:unset;position:absolute;right:4px;top:4px;width:20px;height:20px;line-height:20px;text-align:center;
+    color:#fff;font:700 11px system-ui;background:#1f3350aa;border-radius:50%;cursor:pointer;opacity:.7}
+  #close:hover{opacity:1}
 </style></head>
 <body tabindex="0">
-  <div id="status">เลือกโทเคน Walker บนแมป</div>
   <div id="stick"><div id="knob"></div></div>
-  <label>ความเร็ว <input id="speed" type="range" min="1" max="8" step=".5" value="3"> <span id="sv">3</span></label>
-  <div class="row"><select id="sprite"></select><button id="close">ปิด</button></div>
-  <div style="opacity:.6;font-size:11px">คลิกในแผงนี้ก่อน แล้วกด WASD / ลูกศร</div>
+  <button id="close" title="ปิด">✕</button>
 <script type="module">
 import OBR from "https://esm.sh/@owlbear-rodeo/sdk@3.0.0";
 const KEY = "com.walker-token/data";
@@ -23,10 +25,14 @@ const base = new URL("./", location.href).href;
 const frameUrl = (s, d, f) => `${base}sprites/${s}/${d}_${f}.png`;
 const CYCLE = [1, 0, 1, 2];      // ก้าวซ้าย-ยืน-ก้าวขวา-ยืน (แบบ RPG Maker)
 const FPS = 8;                   // ความเร็วอนิเมชัน
+const TICK = 33;                 // ms ต่อรอบอัปเดตตำแหน่ง
+const PARK = { x: -99999, y: -99999 };
 
 const $ = (id) => document.getElementById(id);
-let pos = null, sprite = "hero", dpi = 150, speed = 3;
+const SPEED = 3, FOLLOW_CAMERA = true;   // ปรับความเร็ว (ช่อง/วินาที) และเปิด-ปิดกล้องตามได้ที่นี่
+let pos = null, sprite = "hero", dpi = 150, speed = SPEED;
 let dir = "down", stepT = 0, moving = false, busy = false, last = performance.now();
+let gid = null, group = {}, activeId = null;
 const keys = new Set(); let stick = { x: 0, y: 0 };
 
 // ---------- input ----------
@@ -56,18 +62,14 @@ function input() {
   const l = Math.hypot(x, y); return l > 1 ? { x: x / l, y: y / l } : { x, y };
 }
 
-// ---------- OBR ----------
-const PARK = { x: -99999, y: -99999 };
-let gid = null, group = {}, activeId = null;      // group: "down_1" -> id ของไอเทมเฟรมนั้น
-
+// ---------- OBR: โทเคน ----------
 async function loadGroup(g) {
   const items = await OBR.scene.items.getItems((i) => i.metadata[KEY]?.gid === g);
   if (!items.length) return;
   group = {}; for (const i of items) group[i.metadata[KEY].f] = i.id;
   const act = items.find((i) => i.position.x > -50000) || items[0];
   gid = g; activeId = act.id; pos = { ...act.position }; sprite = act.metadata[KEY].sprite;
-  dpi = await OBR.scene.grid.getDpi(); $("sprite").value = sprite;
-  $("status").textContent = "กำลังควบคุม: " + (act.text?.plainText || act.name || "Walker");
+  dpi = await OBR.scene.grid.getDpi();
 }
 
 async function push(frame) {
@@ -75,7 +77,7 @@ async function push(frame) {
   try {
     const nid = group[`${dir}_${frame}`];
     const ids = [...new Set([activeId, nid])];
-    await OBR.scene.items.updateItems(ids, (items) => {          // สลับเฟรม = ย้ายเฟรมใหม่เข้า / เฟรมเก่าออกไปจอด ในคำสั่งเดียว
+    await OBR.scene.items.updateItems(ids, (items) => {   // สลับเฟรม = ย้ายเฟรมใหม่เข้า / เฟรมเก่าไปจอด ในคำสั่งเดียว
       for (const it of items) it.position = it.id === nid ? { x: pos.x, y: pos.y } : { ...PARK };
     });
     activeId = nid;
@@ -94,8 +96,26 @@ async function tick() {
     await push(CYCLE[Math.floor(stepT * FPS) % 4]);
   } else if (moving) { moving = false; stepT = 0; await push(1); }
 }
-const TICK = 33;   // ms ระหว่างรอบอัปเดต (~30 ครั้ง/วินาที) ลดเลขนี้ = ลื่นขึ้นแต่ยิงข้อมูลถี่ขึ้น
 (async function loop() { for (;;) { await tick(); await new Promise((r) => setTimeout(r, TICK)); } })();
+
+// ---------- OBR: กล้องเลื่อนตามแบบสมูท (ทำงานเฉพาะในเครื่องของผู้เล่น ไม่ซิงก์) ----------
+let vp = { w: 1000, h: 700, s: 1 }, camPos = null, camBusy = false, lastCam = performance.now();
+async function refreshVp() {
+  try { [vp.w, vp.h, vp.s] = await Promise.all([OBR.viewport.getWidth(), OBR.viewport.getHeight(), OBR.viewport.getScale()]); } catch {}
+}
+async function camTick() {
+  if (!FOLLOW_CAMERA || !pos || camBusy) return;
+  camBusy = true;
+  try {
+    const now = performance.now(), dt = Math.min((now - lastCam) / 1000, 0.1); lastCam = now;
+    const want = { x: vp.w / 2 - pos.x * vp.s, y: vp.h / 2 - pos.y * vp.s };
+    if (!camPos) camPos = await OBR.viewport.getPosition();
+    const k = 1 - Math.exp(-dt * 6);
+    camPos = { x: camPos.x + (want.x - camPos.x) * k, y: camPos.y + (want.y - camPos.y) * k };
+    if (Math.hypot(want.x - camPos.x, want.y - camPos.y) > 0.5) await OBR.viewport.setPosition(camPos);
+    else camPos = null;                         // หยุดนิ่งแล้ว ปล่อยให้ผู้เล่นเลื่อนแมปเองได้
+  } catch {} finally { camBusy = false; }
+}
 
 async function pick(ids) {
   if (!ids?.length) return;
@@ -104,25 +124,15 @@ async function pick(ids) {
 }
 
 OBR.onReady(async () => {
-  const names = await fetch(base + "sprites/index.json").then((r) => r.json()).catch(() => ["hero"]);
-  $("sprite").innerHTML = names.map((n) => `<option>${n}</option>`).join("");
-  const sel = await OBR.player.getSelection(); if (sel?.length) {
-    const it = (await OBR.scene.items.getItems(sel)).find((i) => i.metadata[KEY]);
-    if (it) await loadGroup(it.metadata[KEY].gid);
-  }
+  const sel = await OBR.player.getSelection();
+  if (sel?.length) { const it = (await OBR.scene.items.getItems(sel)).find((i) => i.metadata[KEY]); if (it) await loadGroup(it.metadata[KEY].gid); }
   OBR.player.onChange((p) => pick(p.selection));
   OBR.scene.items.onChange((items) => {          // ซิงก์ตำแหน่งถ้ามีคนลากโทเคนเอง
     if (moving || busy || !gid) return;
     const it = items.find((i) => i.id === activeId); if (it) pos = { ...it.position };
   });
-  $("sprite").onchange = async (e) => {
-    if (!gid) return; sprite = e.target.value;
-    await OBR.scene.items.updateItems(Object.values(group), (items) => {
-      for (const it of items) { const m = it.metadata[KEY]; it.metadata[KEY] = { ...m, sprite }; it.image.url = frameUrl(sprite, ...m.f.split("_")); }
-    });
-  };
-  $("speed").oninput = (e) => { speed = +e.target.value; $("sv").textContent = speed; };
   $("close").onclick = () => OBR.popover.close("walker-token/pad");
+  await refreshVp(); setInterval(refreshVp, 300); setInterval(camTick, 16);
   document.body.focus();
 });
 </script></body></html>
