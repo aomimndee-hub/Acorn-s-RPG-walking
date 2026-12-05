@@ -1,10 +1,33 @@
 <!doctype html><meta charset="utf-8">
 <script type="module">
-import OBR from "https://esm.sh/@owlbear-rodeo/sdk@3.0.0";
+import OBR, { buildImage } from "https://esm.sh/@owlbear-rodeo/sdk@3.0.0";
 const KEY = "com.walker-token/data";
 const base = new URL("./", location.href).href;
+const PRE = "com.walker-token/preload";
 
-OBR.onReady(() => {
+// โหลดเฟรมทั้งหมดไว้ล่วงหน้าในแคนวาสของ Owlbear (ไอเทมโลคัล ซ่อนนอกจอ) กันภาพกะพริบ/หายตอนสลับเฟรม
+async function preload() {
+  try {
+    const old = await OBR.scene.local.getItems((i) => i.metadata[PRE]);
+    if (old.length) await OBR.scene.local.deleteItems(old.map((i) => i.id));
+    const names = await fetch(base + "sprites/index.json").then((r) => r.json()).catch(() => ["hero"]);
+    const items = [];
+    for (const n of names) for (const d of ["down", "left", "right", "up"]) for (let f = 0; f < 3; f++) {
+      items.push(
+        buildImage({ width: 128, height: 128, mime: "image/png", url: `${base}sprites/${n}/${d}_${f}.png` },
+                   { dpi: 128, offset: { x: 64, y: 64 } })
+          .position({ x: -99999, y: -99999 }).scale({ x: 0.01, y: 0.01 })
+          .layer("ATTACHMENT").locked(true).disableHit(true).metadata({ [PRE]: true }).build()
+      );
+    }
+    await OBR.scene.local.addItems(items);
+  } catch (e) { console.warn("preload failed", e); }
+}
+
+OBR.onReady(async () => {
+  if (await OBR.scene.isReady()) preload();
+  OBR.scene.onReadyChange((ready) => { if (ready) preload(); });
+
   OBR.contextMenu.create({
     id: "walker-token/make",
     icons: [{
