@@ -84,7 +84,7 @@ async function push(frame) {
 
 async function tick() {
   if (!gid || busy) return;
-  const now = performance.now(), dt = Math.min((now - last) / 1000, 0.2); last = now;
+  const now = performance.now(), dt = Math.min((now - last) / 1000, 0.1); last = now;
   const { x, y } = input();
   if (x || y) {
     moving = true;
@@ -94,7 +94,8 @@ async function tick() {
     await push(CYCLE[Math.floor(stepT * FPS) % 4]);
   } else if (moving) { moving = false; stepT = 0; await push(1); }
 }
-setInterval(tick, 60);
+const TICK = 33;   // ms ระหว่างรอบอัปเดต (~30 ครั้ง/วินาที) ลดเลขนี้ = ลื่นขึ้นแต่ยิงข้อมูลถี่ขึ้น
+(async function loop() { for (;;) { await tick(); await new Promise((r) => setTimeout(r, TICK)); } })();
 
 async function pick(ids) {
   if (!ids?.length) return;
