@@ -26,7 +26,7 @@ const frameUrl = (s, d, f) => `${base}sprites/${s}/${d}_${f}.png`;
 const CYCLE = [1, 0, 1, 2];      // ก้าวซ้าย-ยืน-ก้าวขวา-ยืน (แบบ RPG Maker)
 const FPS = 8;                   // ความเร็วอนิเมชัน
 const TICK = 33;                 // ms ต่อรอบอัปเดตตำแหน่ง
-const TINY = 0.001;
+const PARK = { x: -99999, y: -99999 };
 let S = { x: 1, y: 1 };       // ขนาดปกติของโทเคน
 
 const $ = (id) => document.getElementById(id);
@@ -71,8 +71,10 @@ async function loadGroup(g) {
   const act = items.find((i) => i.position.x > -50000 && i.scale.x > 0.01) || items.find((i) => i.position.x > -50000) || items[0];
   gid = g; activeId = act.id; pos = { ...act.position }; S = { ...act.scale }; sprite = act.metadata[KEY].sprite;
   dpi = await OBR.scene.grid.getDpi();
-  const others = items.filter((i) => i.id !== act.id).map((i) => i.id);   // รวมเฟรมทั้งหมดมาไว้ที่เดียวกัน ย่อให้จิ๋ว
-  if (others.length) await OBR.scene.items.updateItems(others, (its) => { for (const it of its) { it.position = { ...pos }; it.scale = { x: TINY, y: TINY }; const st = it.text?.style; if (st) { st.fillOpacity = 0; st.backgroundOpacity = 0; st.strokeOpacity = 0; } } });
+  const others = items.filter((i) => i.id !== act.id && (i.position.x > -50000 || i.scale.x < 0.01)).map((i) => i.id);
+  if (others.length) await OBR.scene.items.updateItems(others, (its) => {   // เก็บเฟรมสำรองไปจอดนอกแมป (รวมของเวอร์ชันที่ย่อขนาดไว้)
+    for (const it of its) { it.position = { ...PARK }; it.scale = { ...S }; const st = it.text?.style; const lab = it.metadata[KEY]?.lab; if (st && lab) { st.fillOpacity = lab.f; st.backgroundOpacity = lab.b; st.strokeOpacity = lab.s; } }
+  });
 }
 
 async function push(frame) {
@@ -80,16 +82,10 @@ async function push(frame) {
   const prev = activeId, nid = group[`${dir}_${frame}`];
   activeId = nid;
   try {
-    await OBR.scene.items.updateItems([...new Set([prev, nid])], (items) => {   // เฟรมใหม่ขยายเต็ม / เฟรมเก่าย่อ ในคำสั่งเดียว ไม่มีการโหลดรูปใหม่
+    await OBR.scene.items.updateItems([...new Set([prev, nid])], (items) => {   // เฟรมใหม่เข้ามาที่ตัวละคร / เฟรมเก่าไปจอด ในคำสั่งเดียว
       for (const it of items) {
-        const lab = it.metadata[KEY]?.lab, st = it.text?.style;
-        if (it.id === nid) {
-          it.position = { x: pos.x, y: pos.y }; it.scale = { ...S };
-          if (st && lab) { st.fillOpacity = lab.f; st.backgroundOpacity = lab.b; st.strokeOpacity = lab.s; }   // แสดงป้ายชื่อเฉพาะเฟรมที่ใช้อยู่
-        } else {
-          it.scale = { x: TINY, y: TINY };
-          if (st) { st.fillOpacity = 0; st.backgroundOpacity = 0; st.strokeOpacity = 0; }
-        }
+        if (it.id === nid) { it.position = { x: pos.x, y: pos.y }; it.scale = { ...S }; }
+        else it.position = { ...PARK };
       }
     });
   } catch (e) { console.warn(e); activeId = prev; } finally { busy = false; }
@@ -140,7 +136,7 @@ OBR.onReady(async () => {
   OBR.player.onChange((p) => pick(p.selection));
   OBR.scene.items.onChange((items) => {          // ซิงก์ตำแหน่งถ้ามีคนลากโทเคนเอง
     if (moving || busy || !gid) return;
-    const it = items.find((i) => i.id === activeId); if (it && it.scale.x > 0.01) pos = { ...it.position };
+    const it = items.find((i) => i.id === activeId); if (it && it.position.x > -50000) pos = { ...it.position };
   });
   $("close").onclick = () => OBR.popover.close("walker-token/pad");
   await refreshVp(); setInterval(refreshVp, 300); setInterval(camTick, 16);
