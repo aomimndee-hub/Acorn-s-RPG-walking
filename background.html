@@ -6,9 +6,9 @@ const base = new URL("./", location.href).href;
 const PARK = { x: -99999, y: -99999 };
 const DIRS = ["down", "left", "right", "up"];
 const POPOVER = {
-  id: "walker-token/pad", url: base + "controller.html", width: 280, height: 340,
-  anchorOrigin: { horizontal: "RIGHT", vertical: "BOTTOM" },
-  transformOrigin: { horizontal: "RIGHT", vertical: "BOTTOM" },
+  id: "walker-token/pad", url: base + "controller.html", width: 170, height: 170, hidePaper: true,
+  anchorOrigin: { horizontal: "LEFT", vertical: "BOTTOM" },
+  transformOrigin: { horizontal: "LEFT", vertical: "BOTTOM" },
   disableClickAway: true, marginThreshold: 12,
 };
 const img = (sprite, f) => ({ width: 128, height: 128, mime: "image/png", url: `${base}sprites/${sprite}/${f}.png` });
