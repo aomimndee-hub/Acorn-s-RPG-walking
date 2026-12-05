@@ -25,7 +25,7 @@ const base = new URL("./", location.href).href;
 const frameUrl = (s, d, f) => `${base}sprites/${s}/${d}_${f}.png`;
 const CYCLE = [1, 0, 1, 2];      // ก้าวซ้าย-ยืน-ก้าวขวา-ยืน (แบบ RPG Maker)
 const FPS = 8;                   // ความเร็วอนิเมชัน
-const TICK = 33;                 // ms ต่อรอบอัปเดตตำแหน่ง
+const TICK = 50;                 // ms ต่อรอบอัปเดตตำแหน่ง (~20 ครั้ง/วินาที) ถี่เกินไปอาจทำให้ Owlbear ค้าง
 const PARK = { x: -99999, y: -99999 };
 let S = { x: 1, y: 1 };       // ขนาดปกติของโทเคน
 
@@ -77,18 +77,20 @@ async function loadGroup(g) {
   });
 }
 
+const withTimeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error("timeout")), ms))]);
+
 async function push(frame) {
   busy = true;
-  const prev = activeId, nid = group[`${dir}_${frame}`];
+  const prev = activeId, nid = group[`${dir}_${frame}`] || prev;      // ถ้าไม่มีเฟรมนี้ ให้แค่ขยับเฟรมเดิม
   activeId = nid;
   try {
-    await OBR.scene.items.updateItems([...new Set([prev, nid])], (items) => {   // เฟรมใหม่เข้ามาที่ตัวละคร / เฟรมเก่าไปจอด ในคำสั่งเดียว
+    await withTimeout(OBR.scene.items.updateItems([...new Set([prev, nid])], (items) => {   // เฟรมใหม่เข้ามาที่ตัวละคร / เฟรมเก่าไปจอด ในคำสั่งเดียว
       for (const it of items) {
         if (it.id === nid) { it.position = { x: pos.x, y: pos.y }; it.scale = { ...S }; }
         else it.position = { ...PARK };
       }
-    });
-  } catch (e) { console.warn(e); activeId = prev; } finally { busy = false; }
+    }), 800);
+  } catch (e) { console.warn(e); if (e.message !== "timeout") activeId = prev; } finally { busy = false; }
 }
 
 async function tick() {
@@ -119,7 +121,7 @@ async function camTick() {
     if (!camPos) camPos = await OBR.viewport.getPosition();
     const k = 1 - Math.exp(-dt * 6);
     camPos = { x: camPos.x + (want.x - camPos.x) * k, y: camPos.y + (want.y - camPos.y) * k };
-    if (Math.hypot(want.x - camPos.x, want.y - camPos.y) > 0.5) await OBR.viewport.setPosition(camPos);
+    if (Math.hypot(want.x - camPos.x, want.y - camPos.y) > 1.5) await OBR.viewport.setPosition(camPos);
     else camPos = null;                         // หยุดนิ่งแล้ว ปล่อยให้ผู้เล่นเลื่อนแมปเองได้
   } catch {} finally { camBusy = false; }
 }
@@ -139,7 +141,7 @@ OBR.onReady(async () => {
     const it = items.find((i) => i.id === activeId); if (it && it.position.x > -50000) pos = { ...it.position };
   });
   $("close").onclick = () => OBR.popover.close("walker-token/pad");
-  await refreshVp(); setInterval(refreshVp, 300); setInterval(camTick, 16);
+  await refreshVp(); setInterval(refreshVp, 500); setInterval(camTick, 40);
   document.body.focus();
 });
 </script></body></html>
