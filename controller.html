@@ -25,7 +25,7 @@ const base = new URL("./", location.href).href;
 const frameUrl = (s, d, f) => `${base}sprites/${s}/${d}_${f}.png`;
 const CYCLE = [1, 0, 1, 2];      // ก้าวซ้าย-ยืน-ก้าวขวา-ยืน (แบบ RPG Maker)
 const FPS = 8;                   // ความเร็วอนิเมชัน
-const TICK = 50;                 // ms ต่อรอบอัปเดตตำแหน่ง (~20 ครั้ง/วินาที) ถี่เกินไปอาจทำให้ Owlbear ค้าง
+const TICK = 40;                 // ms ต่อรอบอัปเดตตำแหน่ง (~25 ครั้ง/วินาที)
 const PARK = { x: -99999, y: -99999 };
 let S = { x: 1, y: 1 };       // ขนาดปกติของโทเคน
 
@@ -69,7 +69,7 @@ async function loadGroup(g) {
   if (!items.length) return;
   group = {}; for (const i of items) group[i.metadata[KEY].f] = i.id;
   const act = items.find((i) => i.position.x > -50000 && i.scale.x > 0.01) || items.find((i) => i.position.x > -50000) || items[0];
-  gid = g; activeId = act.id; pos = { ...act.position }; S = { ...act.scale }; sprite = act.metadata[KEY].sprite;
+  gid = g; activeId = act.id; pos = { ...act.position }; ackPos = { ...act.position }; S = { ...act.scale }; sprite = act.metadata[KEY].sprite;
   dpi = await OBR.scene.grid.getDpi();
   const others = items.filter((i) => i.id !== act.id && (i.position.x > -50000 || i.scale.x < 0.01)).map((i) => i.id);
   if (others.length) await OBR.scene.items.updateItems(others, (its) => {   // เก็บเฟรมสำรองไปจอดนอกแมป (รวมของเวอร์ชันที่ย่อขนาดไว้)
@@ -77,33 +77,34 @@ async function loadGroup(g) {
   });
 }
 
-const withTimeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error("timeout")), ms))]);
+const MAX_INFLIGHT = 3;
+let inflight = 0, ackPos = null;           // ackPos = ตำแหน่งล่าสุดที่ Owlbear ยืนยันแล้ว (กล้องตามค่านี้ ให้ตรงกับที่ตาเห็น)
 
-async function push(frame) {
-  busy = true;
-  const prev = activeId, nid = group[`${dir}_${frame}`] || prev;      // ถ้าไม่มีเฟรมนี้ ให้แค่ขยับเฟรมเดิม
-  activeId = nid;
-  try {
-    await withTimeout(OBR.scene.items.updateItems([...new Set([prev, nid])], (items) => {   // เฟรมใหม่เข้ามาที่ตัวละคร / เฟรมเก่าไปจอด ในคำสั่งเดียว
-      for (const it of items) {
-        if (it.id === nid) { it.position = { x: pos.x, y: pos.y }; it.scale = { ...S }; }
-        else it.position = { ...PARK };
-      }
-    }), 800);
-  } catch (e) { console.warn(e); if (e.message !== "timeout") activeId = prev; } finally { busy = false; }
+function push(frame) {
+  const prev = activeId, nid = group[`${dir}_${frame}`] || prev;
+  const target = { x: pos.x, y: pos.y };
+  activeId = nid; inflight++;
+  OBR.scene.items.updateItems([...new Set([prev, nid])], (items) => {   // เฟรมใหม่เข้ามาที่ตัวละคร / เฟรมเก่าไปจอด ในคำสั่งเดียว
+    for (const it of items) {
+      if (it.id === nid) { it.position = { ...target }; it.scale = { ...S }; }
+      else it.position = { ...PARK };
+    }
+  }).then(() => { ackPos = target; })
+    .catch((e) => console.warn(e))
+    .finally(() => { inflight--; });
 }
 
 async function tick() {
-  if (!gid || busy) return;
+  if (!gid) return;
   const now = performance.now(), dt = Math.min((now - last) / 1000, 0.1); last = now;
   const { x, y } = input();
   if (x || y) {
     moving = true;
     dir = Math.abs(x) > Math.abs(y) ? (x < 0 ? "left" : "right") : (y < 0 ? "up" : "down");
     stepT += dt;
-    pos.x += x * speed * dpi * dt; pos.y += y * speed * dpi * dt;
-    await push(CYCLE[Math.floor(stepT * FPS) % 4]);
-  } else if (moving) { moving = false; stepT = 0; await push(1); }
+    pos.x += x * speed * dpi * dt; pos.y += y * speed * dpi * dt;      // ตำแหน่งเป้าหมายขยับตามเวลาจริงเสมอ ไม่ติดรอเน็ต
+    if (inflight < MAX_INFLIGHT) push(CYCLE[Math.floor(stepT * FPS) % 4]);
+  } else if (moving && inflight < MAX_INFLIGHT) { moving = false; stepT = 0; push(1); }
 }
 (async function loop() { for (;;) { await tick(); await new Promise((r) => setTimeout(r, TICK)); } })();
 
@@ -113,13 +114,13 @@ async function refreshVp() {
   try { [vp.w, vp.h, vp.s] = await Promise.all([OBR.viewport.getWidth(), OBR.viewport.getHeight(), OBR.viewport.getScale()]); } catch {}
 }
 async function camTick() {
-  if (!FOLLOW_CAMERA || !pos || camBusy) return;
+  if (!FOLLOW_CAMERA || !(ackPos || pos) || camBusy) return;
   camBusy = true;
   try {
     const now = performance.now(), dt = Math.min((now - lastCam) / 1000, 0.1); lastCam = now;
-    const want = { x: vp.w / 2 - pos.x * vp.s, y: vp.h / 2 - pos.y * vp.s };
+    const tp = ackPos || pos, want = { x: vp.w / 2 - tp.x * vp.s, y: vp.h / 2 - tp.y * vp.s };
     if (!camPos) camPos = await OBR.viewport.getPosition();
-    const k = 1 - Math.exp(-dt * 6);
+    const k = 1 - Math.exp(-dt * 10);
     camPos = { x: camPos.x + (want.x - camPos.x) * k, y: camPos.y + (want.y - camPos.y) * k };
     if (Math.hypot(want.x - camPos.x, want.y - camPos.y) > 1.5) await OBR.viewport.setPosition(camPos);
     else camPos = null;                         // หยุดนิ่งแล้ว ปล่อยให้ผู้เล่นเลื่อนแมปเองได้
@@ -137,7 +138,7 @@ OBR.onReady(async () => {
   if (sel?.length) { const it = (await OBR.scene.items.getItems(sel)).find((i) => i.metadata[KEY]); if (it) await loadGroup(it.metadata[KEY].gid); }
   OBR.player.onChange((p) => pick(p.selection));
   OBR.scene.items.onChange((items) => {          // ซิงก์ตำแหน่งถ้ามีคนลากโทเคนเอง
-    if (moving || busy || !gid) return;
+    if (moving || inflight || !gid) return;
     const it = items.find((i) => i.id === activeId); if (it && it.position.x > -50000) pos = { ...it.position };
   });
   $("close").onclick = () => OBR.popover.close("walker-token/pad");
