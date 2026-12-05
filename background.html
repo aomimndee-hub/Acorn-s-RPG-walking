@@ -1,0 +1,33 @@
+<!doctype html><meta charset="utf-8">
+<script type="module">
+import OBR from "https://esm.sh/@owlbear-rodeo/sdk@3.0.0";
+const KEY = "com.walker-token/data";
+const base = new URL("./", location.href).href;
+
+OBR.onReady(() => {
+  OBR.contextMenu.create({
+    id: "walker-token/make",
+    icons: [{
+      icon: base + "icon.svg",
+      label: "Walker: ทำเป็นโทเคนเดินได้",
+      filter: { every: [{ key: "layer", value: "CHARACTER" }], max: 1 },
+    }],
+    async onClick(ctx) {
+      const item = ctx.items[0];
+      const sprite = item.metadata[KEY]?.sprite ?? "hero";
+      await OBR.scene.items.updateItems([item.id], (items) => {
+        const it = items[0];
+        it.image = { width: 128, height: 128, mime: "image/png", url: `${base}sprites/${sprite}/down_1.png` };
+        it.grid = { dpi: 128, offset: { x: 64, y: 64 } };
+        it.metadata[KEY] = { sprite };
+      });
+      OBR.popover.open({
+        id: "walker-token/pad", url: base + "controller.html", width: 280, height: 340,
+        anchorOrigin: { horizontal: "RIGHT", vertical: "BOTTOM" },
+        transformOrigin: { horizontal: "RIGHT", vertical: "BOTTOM" },
+        disableClickAway: true, marginThreshold: 12,
+      });
+    },
+  });
+});
+</script>

@@ -1,0 +1,112 @@
+<!doctype html>
+<html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+  body{margin:0;height:100vh;font:13px system-ui,sans-serif;background:#222639;color:#eee;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;user-select:none;touch-action:none;outline:none}
+  #stick{position:relative;width:130px;height:130px;border-radius:50%;background:#ffffff14;border:2px solid #ffffff40}
+  #knob{position:absolute;left:41px;top:41px;width:48px;height:48px;border-radius:50%;background:#9fb4ff;box-shadow:0 2px 8px #0008}
+  #status{opacity:.8;text-align:center;padding:0 8px}
+  label{display:flex;gap:6px;align-items:center}
+  select,button{background:#3a4066;color:#fff;border:0;border-radius:6px;padding:4px 8px}
+  .row{display:flex;gap:8px;align-items:center}
+</style></head>
+<body tabindex="0">
+  <div id="status">เลือกโทเคน Walker บนแมป</div>
+  <div id="stick"><div id="knob"></div></div>
+  <label>ความเร็ว <input id="speed" type="range" min="1" max="8" step=".5" value="3"> <span id="sv">3</span></label>
+  <div class="row"><select id="sprite"></select><button id="close">ปิด</button></div>
+  <div style="opacity:.6;font-size:11px">คลิกในแผงนี้ก่อน แล้วกด WASD / ลูกศร</div>
+<script type="module">
+import OBR from "https://esm.sh/@owlbear-rodeo/sdk@3.0.0";
+const KEY = "com.walker-token/data";
+const base = new URL("./", location.href).href;
+const frameUrl = (s, d, f) => `${base}sprites/${s}/${d}_${f}.png`;
+const CYCLE = [1, 0, 1, 2];      // ก้าวซ้าย-ยืน-ก้าวขวา-ยืน (แบบ RPG Maker)
+const FPS = 8;                   // ความเร็วอนิเมชัน
+
+const $ = (id) => document.getElementById(id);
+let target = null, pos = null, sprite = "hero", dpi = 150, speed = 3;
+let dir = "down", stepT = 0, moving = false, busy = false, last = performance.now();
+const keys = new Set(); let stick = { x: 0, y: 0 };
+
+// ---------- input ----------
+const MAP = { w:"u", arrowup:"u", s:"d", arrowdown:"d", a:"l", arrowleft:"l", d:"r", arrowright:"r" };
+addEventListener("keydown", (e) => { const k = MAP[e.key.toLowerCase()]; if (k) { keys.add(k); e.preventDefault(); } });
+addEventListener("keyup", (e) => { const k = MAP[e.key.toLowerCase()]; if (k) keys.delete(k); });
+addEventListener("blur", () => keys.clear());
+document.body.addEventListener("pointerdown", () => document.body.focus());
+
+const st = $("stick"), kn = $("knob"), R = 44;
+function setStick(e) {
+  const r = st.getBoundingClientRect();
+  let dx = e.clientX - (r.left + r.width / 2), dy = e.clientY - (r.top + r.height / 2);
+  const l = Math.hypot(dx, dy); if (l > R) { dx *= R / l; dy *= R / l; }
+  kn.style.transform = `translate(${dx}px,${dy}px)`;
+  stick = Math.hypot(dx, dy) / R < 0.2 ? { x: 0, y: 0 } : { x: dx / R, y: dy / R };
+}
+st.addEventListener("pointerdown", (e) => { st.setPointerCapture(e.pointerId); setStick(e); });
+st.addEventListener("pointermove", (e) => { if (st.hasPointerCapture(e.pointerId)) setStick(e); });
+const release = () => { stick = { x: 0, y: 0 }; kn.style.transform = ""; };
+st.addEventListener("pointerup", release); st.addEventListener("pointercancel", release);
+
+function input() {
+  let x = (keys.has("r") ? 1 : 0) - (keys.has("l") ? 1 : 0);
+  let y = (keys.has("d") ? 1 : 0) - (keys.has("u") ? 1 : 0);
+  if (!x && !y) ({ x, y } = stick);
+  const l = Math.hypot(x, y); return l > 1 ? { x: x / l, y: y / l } : { x, y };
+}
+
+// ---------- OBR ----------
+async function push(frame) {
+  busy = true;
+  try {
+    await OBR.scene.items.updateItems([target], (items) => {
+      for (const it of items) { it.position = { x: pos.x, y: pos.y }; it.image.url = frameUrl(sprite, dir, frame); }
+    });
+  } catch (e) { console.warn(e); } finally { busy = false; }
+}
+
+async function tick() {
+  if (!target || busy) return;
+  const now = performance.now(), dt = Math.min((now - last) / 1000, 0.2); last = now;
+  const { x, y } = input();
+  if (x || y) {
+    moving = true;
+    dir = Math.abs(x) > Math.abs(y) ? (x < 0 ? "left" : "right") : (y < 0 ? "up" : "down");
+    stepT += dt;
+    pos.x += x * speed * dpi * dt; pos.y += y * speed * dpi * dt;
+    await push(CYCLE[Math.floor(stepT * FPS) % 4]);
+  } else if (moving) { moving = false; stepT = 0; await push(1); }
+}
+setInterval(tick, 60);
+
+async function pick(ids) {
+  if (!ids?.length) return;
+  const items = await OBR.scene.items.getItems(ids);
+  const it = items.find((i) => i.metadata[KEY]);
+  if (!it) return;
+  target = it.id; pos = { ...it.position }; sprite = it.metadata[KEY].sprite;
+  dpi = await OBR.scene.grid.getDpi(); $("sprite").value = sprite;
+  $("status").textContent = "กำลังควบคุม: " + (it.text?.plainText || it.name || "Walker");
+}
+
+OBR.onReady(async () => {
+  const names = await fetch(base + "sprites/index.json").then((r) => r.json()).catch(() => ["hero"]);
+  $("sprite").innerHTML = names.map((n) => `<option>${n}</option>`).join("");
+  await pick(await OBR.player.getSelection());
+  OBR.player.onChange((p) => pick(p.selection));
+  OBR.scene.items.onChange((items) => {          // ซิงก์ตำแหน่งถ้ามีคนลากโทเคนเอง
+    if (moving || busy || !target) return;
+    const it = items.find((i) => i.id === target); if (it) pos = { ...it.position };
+  });
+  $("sprite").onchange = async (e) => {
+    if (!target) return; sprite = e.target.value;
+    await OBR.scene.items.updateItems([target], (items) => {
+      items[0].metadata[KEY] = { sprite }; items[0].image.url = frameUrl(sprite, "down", 1);
+    });
+  };
+  $("speed").oninput = (e) => { speed = +e.target.value; $("sv").textContent = speed; };
+  $("close").onclick = () => OBR.popover.close("walker-token/pad");
+  document.body.focus();
+});
+</script></body></html>
