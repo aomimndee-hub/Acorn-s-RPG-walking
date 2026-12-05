@@ -13,7 +13,18 @@ const POPOVER = {
 };
 const img = (sprite, f) => ({ width: 128, height: 128, mime: "image/png", url: `${base}sprites/${sprite}/${f}.png` });
 
+let sweepT = null;
+async function sweep() {
+  const items = await OBR.scene.items.getItems((i) => i.metadata[KEY]);
+  const by = {};
+  for (const i of items) (by[i.metadata[KEY].gid] ??= []).push(i);
+  const dead = Object.values(by).filter((g) => !g.some((i) => i.position.x > -50000 && i.scale.x > 0.01)).flat().map((i) => i.id);
+  if (dead.length) await OBR.scene.items.deleteItems(dead);
+}
+const scheduleSweep = () => { clearTimeout(sweepT); sweepT = setTimeout(() => sweep().catch(() => {}), 2000); };
+
 OBR.onReady(() => {
+  try { OBR.scene.items.onChange(scheduleSweep); OBR.scene.onReadyChange((r) => { if (r) scheduleSweep(); }); scheduleSweep(); } catch {}
   OBR.contextMenu.create({
     id: "walker-token/make",
     icons: [{ icon: base + "icon.svg", label: "Acorn: ทำเป็นโทเคนเดินได้ / เปิดแผง",
@@ -24,16 +35,20 @@ OBR.onReady(() => {
         // ทุกเฟรมเป็นไอเทมแยกกัน (12 ชิ้น) เฟรมที่ไม่ใช้จะถูกย่อให้เล็กจิ๋วอยู่ที่เดิม สลับเฟรมด้วยการเปลี่ยนขนาด
         // จึงไม่ต้องโหลดรูปใหม่ ภาพไม่หาย
         const sprite = "hero", gid = crypto.randomUUID(), clones = [];
+        const st = item.text?.style;
+        const lab = st ? { f: st.fillOpacity ?? 1, b: st.backgroundOpacity ?? 0.5, s: st.strokeOpacity ?? 1 } : null;
         for (const d of DIRS) for (let n = 0; n < 3; n++) {
           const f = `${d}_${n}`;
           if (f === "down_1") continue;
-          clones.push({ ...item, id: crypto.randomUUID(), position: { ...item.position }, scale: { x: TINY, y: TINY }, image: img(sprite, f),
-                        grid: { dpi: 128, offset: { x: 64, y: 64 } }, metadata: { ...item.metadata, [KEY]: { sprite, gid, f } } });
+          const text = structuredClone(item.text);
+          if (text?.style) { text.style.fillOpacity = 0; text.style.backgroundOpacity = 0; text.style.strokeOpacity = 0; }
+          clones.push({ ...item, text, id: crypto.randomUUID(), position: { ...item.position }, scale: { x: TINY, y: TINY }, image: img(sprite, f),
+                        grid: { dpi: 128, offset: { x: 64, y: 64 } }, metadata: { ...item.metadata, [KEY]: { sprite, gid, f, lab } } });
         }
         await OBR.scene.items.updateItems([item.id], (items) => {
           const it = items[0];
           it.image = img(sprite, "down_1"); it.grid = { dpi: 128, offset: { x: 64, y: 64 } };
-          it.metadata[KEY] = { sprite, gid, f: "down_1" };
+          it.metadata[KEY] = { sprite, gid, f: "down_1", lab };
         });
         await OBR.scene.items.addItems(clones);
       }
