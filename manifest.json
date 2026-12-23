@@ -1,7 +1,7 @@
 {
   "manifest_version": 1,
   "name": "Acorn's RPG walking",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "description": "เดินโทเคนด้วย WASD / จอยสติ๊ก พร้อมอนิเมชันเดินแบบ RPG Maker",
   "author": "aomimndee-hub",
   "homepage_url": "https://github.com/aomimndee-hub/Acorn-s-RPG-walking",
